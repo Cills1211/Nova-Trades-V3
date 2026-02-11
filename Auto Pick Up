@@ -1,0 +1,248 @@
+-- ============================================================
+-- NOVA TRADES: UNIVERSAL MASTER (0.65s POTION DELAY)
+-- ============================================================
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+-- Configuration
+local COORDS_1 = Vector3.new(-336, -5, 102)
+local COORDS_2 = Vector3.new(-335.5, -4.4, 18.8) 
+local discordLink = "https://discord.gg/wYtk7Jh7"
+local activeCoords = COORDS_1
+local CARPET_NAME = "Flying Carpet"
+local POTION_NAME = "Giant Potion"
+
+-- State
+local STEAL_DELAY = 1.3
+local autoStealEnabled = true
+local autoPotionEnabled = false
+local selectedTargetIndex = 1
+local teleportKeybind = Enum.KeyCode.F
+local isSettingKeybind = false
+local isMobile = false
+local allAnimalsCache = {}
+local InternalStealCache = {}
+
+-- Load Services
+local Packages = ReplicatedStorage:WaitForChild("Packages")
+local Datas = ReplicatedStorage:WaitForChild("Datas")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Synchronizer = require(Packages:WaitForChild("Synchronizer"))
+local AnimalsData = require(Datas:WaitForChild("Animals"))
+local AnimalsShared = require(Shared:WaitForChild("Animals"))
+local NumberUtils = require(ReplicatedStorage:WaitForChild("Utils"):WaitForChild("NumberUtils"))
+
+-- ============================================================
+-- INTRO SYSTEM
+-- ============================================================
+
+local introGui = Instance.new("ScreenGui", PlayerGui)
+introGui.IgnoreGuiInset = true
+
+local introBg = Instance.new("Frame", introGui)
+introBg.Size = UDim2.new(1, 0, 1, 0)
+introBg.BackgroundColor3 = Color3.fromRGB(5, 0, 0)
+
+local introTitle = Instance.new("TextLabel", introBg)
+introTitle.Size = UDim2.new(1, 0, 0, 150)
+introTitle.Position = UDim2.new(0, 0, 0.02, 0)
+introTitle.Text = "NOVA TRADES\nAUTO PICK UP"
+introTitle.Font = Enum.Font.GothamBlack; introTitle.TextSize = 55; introTitle.BackgroundTransparency = 1
+
+local introSubtitle = Instance.new("TextLabel", introBg)
+introSubtitle.Size = UDim2.new(1, 0, 0, 30)
+introSubtitle.Position = UDim2.new(0, 0, 0.22, 0)
+introSubtitle.Text = "WHAT DEVICE ARE YOU PLAYING ON?"
+introSubtitle.Font = Enum.Font.GothamBold; introSubtitle.TextSize = 20; introSubtitle.TextColor3 = Color3.fromRGB(255, 255, 255); introSubtitle.BackgroundTransparency = 1
+
+local introDiscCenter = Instance.new("TextLabel", introBg)
+introDiscCenter.Size = UDim2.new(1, 0, 0, 60)
+introDiscCenter.Position = UDim2.new(0, 0, 0.28, 0) 
+introDiscCenter.BackgroundTransparency = 1
+introDiscCenter.Text = discordLink
+introDiscCenter.Font = Enum.Font.GothamBlack
+introDiscCenter.TextSize = 38
+
+local deviceContainer = Instance.new("Frame", introBg)
+deviceContainer.Size = UDim2.new(0, 400, 0, 150); deviceContainer.Position = UDim2.new(0.5, -200, 0.4, 0); deviceContainer.BackgroundTransparency = 1
+
+local baseContainer = Instance.new("Frame", introBg)
+baseContainer.Size = UDim2.new(0, 450, 0, 250); baseContainer.Position = UDim2.new(0.5, -225, 0.4, 0); baseContainer.BackgroundTransparency = 1; baseContainer.Visible = false
+
+local loadingFrame = Instance.new("Frame", introBg)
+loadingFrame.Size = UDim2.new(0, 400, 0, 15); loadingFrame.Position = UDim2.new(0.5, -200, 0.9, 0); loadingFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20); loadingFrame.Visible = false
+Instance.new("UICorner", loadingFrame)
+
+local bar = Instance.new("Frame", loadingFrame); bar.Size = UDim2.new(0, 0, 1, 0); bar.BackgroundColor3 = Color3.fromRGB(255, 0, 0); Instance.new("UICorner", bar)
+
+task.spawn(function()
+    while introGui.Parent do
+        local hue = tick() % 5 / 5; local clr = Color3.fromHSV(hue, 0.8, 1)
+        introTitle.TextColor3 = clr
+        introDiscCenter.TextColor3 = clr 
+        task.wait()
+    end
+end)
+
+-- ============================================================
+-- MAIN SCRIPT
+-- ============================================================
+
+local function startMainScript()
+    local screenGui = Instance.new("ScreenGui", PlayerGui); screenGui.ResetOnSpawn = false
+
+    local mainFrame = Instance.new("Frame", screenGui)
+    mainFrame.Size = UDim2.new(0, 280, 0, 500); mainFrame.Position = UDim2.new(0.5, -140, 0.5, -250); mainFrame.BackgroundColor3 = Color3.fromRGB(10, 0, 0)
+    Instance.new("UICorner", mainFrame); local mainBorder = Instance.new("UIStroke", mainFrame); mainBorder.Color = Color3.fromRGB(255, 0, 0); mainBorder.Thickness = 3
+
+    -- DRAGGABLE LOGIC
+    local dragging, dragInput, dragStart, startPos
+    mainFrame.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true; dragStart = input.Position; startPos = mainFrame.Position
+            input.Changed:Connect(function() if input.UserInputState == Enum.UserInputState.End then dragging = false end end)
+        end
+    end)
+    mainFrame.InputChanged:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseMovement then dragInput = input end end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and input == dragInput then
+            local delta = input.Position - dragStart
+            mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+
+    -- MOBILE FLOATING TP
+    local mobileTp = Instance.new("TextButton", screenGui)
+    mobileTp.Size = UDim2.new(0, 80, 0, 80); mobileTp.Position = UDim2.new(0.85, -40, 0.5, -40); mobileTp.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
+    mobileTp.Text = "TELEPORT"; mobileTp.Font = Enum.Font.GothamBlack; mobileTp.TextColor3 = Color3.fromRGB(255, 255, 255); mobileTp.TextSize = 14; mobileTp.Visible = false
+    Instance.new("UICorner", mobileTp).CornerRadius = UDim.new(1, 0); Instance.new("UIStroke", mobileTp).Thickness = 3
+
+    -- MINI UI (OFFSET BY -25 PIXELS)
+    local miniFrame = Instance.new("Frame", screenGui)
+    miniFrame.Size = UDim2.new(0, 320, 0, 110); miniFrame.Position = UDim2.new(0.5, -160, 0, -25); miniFrame.BackgroundColor3 = Color3.fromRGB(0, 0, 0); miniFrame.Visible = false
+    Instance.new("UICorner", miniFrame); local miniBorder = Instance.new("UIStroke", miniFrame); miniBorder.Thickness = 4
+    local miniTitle = Instance.new("TextLabel", miniFrame); miniTitle.Size = UDim2.new(1, 0, 0, 35); miniTitle.BackgroundTransparency = 1; miniTitle.Text = "NOVA TRADES AUTO PICK UP"; miniTitle.Font = Enum.Font.GothamBlack; miniTitle.TextSize = 18
+    local miniReopen = Instance.new("TextLabel", miniFrame); miniReopen.Size = UDim2.new(1, 0, 0, 20); miniReopen.Position = UDim2.new(0, 0, 0, 45); miniReopen.BackgroundTransparency = 1; miniReopen.Text = "CLICK HERE TO REOPEN OR RIGHT CONTROL"; miniReopen.Font = Enum.Font.GothamBlack; miniReopen.TextSize = 13; miniReopen.TextColor3 = Color3.fromRGB(255, 255, 255)
+    local miniLink = Instance.new("TextLabel", miniFrame); miniLink.Size = UDim2.new(1, 0, 0, 20); miniLink.Position = UDim2.new(0, 0, 1, -25); miniLink.BackgroundTransparency = 1; miniLink.Text = discordLink; miniLink.Font = Enum.Font.GothamBlack; miniLink.TextSize = 13
+
+    local function doTp()
+        local char = LocalPlayer.Character
+        if char and char:FindFirstChild("HumanoidRootPart") then
+            local bp = LocalPlayer:FindFirstChild("Backpack"); local c = bp and bp:FindFirstChild(CARPET_NAME)
+            if c then char.Humanoid:EquipTool(c) end
+            task.wait(0.1); char.HumanoidRootPart.CFrame = CFrame.new(activeCoords)
+            -- UPDATED DELAY: 0.65s
+            if autoPotionEnabled then task.spawn(function() task.wait(0.65); local p = bp and bp:FindFirstChild(POTION_NAME); if p then char.Humanoid:EquipTool(p); task.wait(0.1); p:Activate() end end) end
+        end
+    end
+
+    local function open() mainFrame.Visible = true; miniFrame.Visible = false; mobileTp.Visible = false end
+    local function close() mainFrame.Visible = false; miniFrame.Visible = true; if isMobile then mobileTp.Visible = true end end
+
+    miniFrame.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then open() end end)
+    mobileTp.MouseButton1Click:Connect(doTp)
+
+    -- MAIN UI CONTENT
+    local head = Instance.new("TextLabel", mainFrame); head.Size = UDim2.new(1, -20, 0, 50); head.Position = UDim2.new(0, 12, 0, 10); head.Text = "NOVA TRADES\nINSTA PICK UP"; head.Font = Enum.Font.GothamBlack; head.TextColor3 = Color3.fromRGB(255, 0, 0); head.TextSize = 20; head.TextXAlignment = Enum.TextXAlignment.Left; head.BackgroundTransparency = 1
+    local closeInstruct = Instance.new("TextLabel", mainFrame); closeInstruct.Size = UDim2.new(0, 140, 0, 45); closeInstruct.Position = UDim2.new(1, -145, 0, 5); closeInstruct.BackgroundTransparency = 1; closeInstruct.Text = "PRESS RED DOT OR\nRIGHT CONTROL TO CLOSE"; closeInstruct.Font = Enum.Font.GothamBlack; closeInstruct.TextColor3 = Color3.fromRGB(255, 255, 255); closeInstruct.TextSize = 11; closeInstruct.TextXAlignment = Enum.TextXAlignment.Right; closeInstruct.TextWrapped = true
+
+    local targetLabel = Instance.new("TextLabel", mainFrame); targetLabel.Size = UDim2.new(1, -30, 0, 20); targetLabel.Position = UDim2.new(0, 12, 0, 65); targetLabel.Font = Enum.Font.GothamBold; targetLabel.TextColor3 = Color3.fromRGB(255, 255, 255); targetLabel.TextSize = 11; targetLabel.TextXAlignment = Enum.TextXAlignment.Left; targetLabel.BackgroundTransparency = 1; targetLabel.RichText = true; targetLabel.Text = "BRAINROT SELECTED: <font color='#00FFFF'>SEARCHING...</font>"
+
+    local scroll = Instance.new("ScrollingFrame", mainFrame); scroll.Size = UDim2.new(1, -20, 0, 180); scroll.Position = UDim2.new(0, 10, 0, 95); scroll.BackgroundTransparency = 1; scroll.CanvasSize = UDim2.new(0, 0, 0, 500); scroll.ScrollBarThickness = 3; local listLayout = Instance.new("UIListLayout", scroll); listLayout.Padding = UDim.new(0, 8)
+    
+    local petButtons = {}
+    for i = 1, 10 do
+        local btn = Instance.new("TextButton", scroll); btn.Size = UDim2.new(1, -5, 0, 40); btn.BackgroundColor3 = Color3.fromRGB(20, 2, 2); btn.Text = "#"..i.." SEARCHING..."; btn.TextColor3 = Color3.fromRGB(255, 255, 255); btn.Font = Enum.Font.GothamBlack; btn.TextSize = 12; Instance.new("UICorner", btn)
+        local s = Instance.new("UIStroke", btn); s.Color = Color3.fromRGB(60, 0, 0); petButtons[i] = {button = btn, stroke = s}
+        btn.MouseButton1Click:Connect(function() selectedTargetIndex = i end)
+    end
+
+    -- BOTTOM BUTTONS
+    local stealToggle = Instance.new("TextButton", mainFrame); stealToggle.Size = UDim2.new(0.44, 0, 0, 35); stealToggle.Position = UDim2.new(0, 10, 0, 290); stealToggle.BackgroundColor3 = Color3.fromRGB(0, 180, 0); stealToggle.Text = "STEAL: ON"; stealToggle.Font = Enum.Font.GothamBlack; stealToggle.TextColor3 = Color3.fromRGB(255, 255, 255); stealToggle.TextSize = 10; Instance.new("UICorner", stealToggle)
+    local potionToggle = Instance.new("TextButton", mainFrame); potionToggle.Size = UDim2.new(0.44, 0, 0, 35); potionToggle.Position = UDim2.new(1, -133, 0, 290); potionToggle.BackgroundColor3 = Color3.fromRGB(30, 30, 30); potionToggle.Text = "POTION: OFF"; potionToggle.Font = Enum.Font.GothamBlack; potionToggle.TextColor3 = Color3.fromRGB(150, 150, 150); potionToggle.TextSize = 10; Instance.new("UICorner", potionToggle)
+    local tpBtn = Instance.new("TextButton", mainFrame); tpBtn.Size = UDim2.new(1, -20, 0, 50); tpBtn.Position = UDim2.new(0, 10, 0, 335); tpBtn.BackgroundColor3 = Color3.fromRGB(255, 0, 0); tpBtn.Text = "TELEPORT TO BRAINROT"; tpBtn.Font = Enum.Font.GothamBlack; tpBtn.TextColor3 = Color3.fromRGB(255, 255, 255); tpBtn.TextSize = 16; Instance.new("UICorner", tpBtn)
+    local keyBtn = Instance.new("TextButton", mainFrame); keyBtn.Size = UDim2.new(1, -20, 0, 35); keyBtn.Position = UDim2.new(0, 10, 0, 395); keyBtn.BackgroundColor3 = Color3.fromRGB(25, 25, 25); keyBtn.Text = "KEYBIND: [" .. teleportKeybind.Name .. "]"; keyBtn.Font = Enum.Font.GothamBold; keyBtn.TextColor3 = Color3.fromRGB(200, 200, 200); Instance.new("UICorner", keyBtn)
+
+    stealToggle.MouseButton1Click:Connect(function() autoStealEnabled = not autoStealEnabled; stealToggle.Text = autoStealEnabled and "STEAL: ON" or "STEAL: OFF"; stealToggle.BackgroundColor3 = autoStealEnabled and Color3.fromRGB(0, 180, 0) or Color3.fromRGB(180, 0, 0) end)
+    potionToggle.MouseButton1Click:Connect(function() autoPotionEnabled = not autoPotionEnabled; potionToggle.Text = autoPotionEnabled and "POTION: ON" or "POTION: OFF"; potionToggle.BackgroundColor3 = autoPotionEnabled and Color3.fromRGB(0, 120, 255) or Color3.fromRGB(30, 30, 30); potionToggle.TextColor3 = autoPotionEnabled and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(150, 150, 150) end)
+    tpBtn.MouseButton1Click:Connect(doTp); keyBtn.MouseButton1Click:Connect(function() isSettingKeybind = true; keyBtn.Text = "PRESS A KEY..." end)
+
+    -- RGB DISCORD SECTION
+    local linkLabel = Instance.new("TextLabel", mainFrame); linkLabel.Size = UDim2.new(1, 0, 0, 20); linkLabel.Position = UDim2.new(0, 0, 1, -50); linkLabel.BackgroundTransparency = 1; linkLabel.Text = discordLink; linkLabel.Font = Enum.Font.GothamBlack; linkLabel.TextSize = 13
+    local copyBtn = Instance.new("TextButton", mainFrame); copyBtn.Size = UDim2.new(1, 0, 0, 20); copyBtn.Position = UDim2.new(0, 0, 1, -25); copyBtn.BackgroundTransparency = 1; copyBtn.Text = "CLICK TO COPY"; copyBtn.Font = Enum.Font.GothamBlack; copyBtn.TextSize = 11
+    
+    copyBtn.MouseButton1Click:Connect(function() if setclipboard then setclipboard(discordLink) end; copyBtn.Text = "COPIED!"; task.wait(1); copyBtn.Text = "CLICK TO COPY" end)
+
+    local closeBtn = Instance.new("TextButton", mainFrame); closeBtn.Size = UDim2.new(0, 20, 0, 20); closeBtn.Position = UDim2.new(0, -8, 0, -8); closeBtn.BackgroundColor3 = Color3.fromRGB(255, 0, 0); closeBtn.Text = ""; Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(1, 0); closeBtn.MouseButton1Click:Connect(close)
+
+    -- CORE LOGIC & RGB HANDLER
+    task.spawn(function()
+        while true do
+            local temp = {}
+            pcall(function()
+                for _, plot in ipairs(workspace.Plots:GetChildren()) do
+                    local channel = Synchronizer:Get(plot.Name); local animalList = channel and channel:Get("AnimalList")
+                    if animalList then for slot, data in pairs(animalList) do local info = AnimalsData[data.Index]
+                        if info then table.insert(temp, {name = info.DisplayName, val = AnimalsShared:GetGeneration(data.Index, data.Mutation, data.Traits, nil), plot = plot.Name, slot = tostring(slot)}) end
+                    end end
+                end
+            end)
+            table.sort(temp, function(a, b) return a.val > b.val end); allAnimalsCache = temp; task.wait(1.5)
+        end
+    end)
+
+    RunService.Heartbeat:Connect(function()
+        local h = tick() % 5 / 5; local c = Color3.fromHSV(h, 0.8, 1)
+        if miniFrame.Visible then miniBorder.Color = c; miniTitle.TextColor3 = c; miniLink.TextColor3 = c end
+        linkLabel.TextColor3 = c; copyBtn.TextColor3 = c
+
+        for i = 1, 10 do if allAnimalsCache[i] then
+            local pet = allAnimalsCache[i]; petButtons[i].button.Text = "#" .. i .. " " .. pet.name:upper() .. " ($" .. NumberUtils:ToString(pet.val) .. ")"
+            petButtons[i].stroke.Color = (selectedTargetIndex == i) and Color3.fromRGB(255, 0, 0) or Color3.fromRGB(60, 0, 0)
+            if i == selectedTargetIndex then
+                targetLabel.Text = "BRAINROT SELECTED: <font color='#00FFFF'>" .. pet.name:upper() .. "</font>"
+                if autoStealEnabled then
+                    pcall(function()
+                        local pr = workspace.Plots[pet.plot].AnimalPodiums[pet.slot].Base.Spawn.PromptAttachment:FindFirstChildOfClass("ProximityPrompt")
+                        if pr and (not InternalStealCache[pr] or InternalStealCache[pr].ready) then
+                            local d = InternalStealCache[pr] or {ready = true}; d.ready = false
+                            task.spawn(function()
+                                local h_ok, h_con = pcall(getconnections, pr.PromptButtonHoldBegan); if h_ok then for _, con in ipairs(h_con) do task.spawn(con.Function) end end
+                                task.wait(STEAL_DELAY); local t_ok, t_con = pcall(getconnections, pr.Triggered); if t_ok then for _, con in ipairs(t_con) do task.spawn(con.Function) end end
+                                task.wait(0.5); d.ready = true
+                            end); InternalStealCache[pr] = d
+                        end
+                    end)
+                end
+            end
+        end end
+    end)
+
+    UserInputService.InputBegan:Connect(function(input, processed)
+        if isSettingKeybind then teleportKeybind = input.KeyCode; keyBtn.Text = "KEYBIND: [" .. teleportKeybind.Name .. "]"; isSettingKeybind = false
+        elseif not processed then
+            if teleportKeybind and input.KeyCode == teleportKeybind then doTp() end
+            if input.KeyCode == Enum.KeyCode.RightControl then if mainFrame.Visible then close() else open() end end
+        end
+    end)
+end
+
+-- ============================================================
+-- INTRO BUILDERS
+-- ============================================================
+
+local function makeIntroBtn(parent, text, pos, callback)
+    local btn = Instance.new("TextButton", parent); btn.Size = UDim2.new(1, 0, 0, 100); btn.Position = pos; btn.Text = text; btn.Font = Enum.Font.GothamBlack; btn.TextColor3 = Color3.fromRGB(255, 255, 255); btn.BackgroundColor3 = Color3.fromRGB(30, 0, 0); btn.TextSize = 20; Instance.new("UICorner", btn); local s = Instance.new("UIStroke", btn); s.Color = Color3.fromRGB(255, 0, 0); s.Thickness = 4; btn.MouseButton1Click:Connect(callback)
+end
+
+makeIntroBtn(deviceContainer, "PC", UDim2.new(0, 0, 0, 0), function() isMobile = false; deviceContainer.Visible = false; baseContainer.Visible = true; introSubtitle.Text = "SELECT WHAT BASE YOU ARE STEALING FROM" end)
+makeIntroBtn(deviceContainer, "MOBILE", UDim2.new(0, 0, 0, 115), function() isMobile = true; deviceContainer.Visible = false; baseContainer.Visible = true; introSubtitle.Text = "SELECT WHAT BASE YOU ARE STEALING FROM" end)
+makeIntroBtn(baseContainer, "LAUNCH BASE 1", UDim2.new(0, 0, 0, 0), function() activeCoords = COORDS_1; baseContainer.Visible = false; loadingFrame.Visible = true; local t = TweenService:Create(bar, TweenInfo.new(1.8, Enum.EasingStyle.Quart), {Size = UDim2.new(1,0,1,0)}); t:Play(); t.Completed:Connect(function() introGui:Destroy(); startMainScript() end) end)
+makeIntroBtn(baseContainer, "LAUNCH BASE 2\n(STAND IN MIDDLE OF FUSE AND SHOP)", UDim2.new(0, 0, 0, 120), function() activeCoords = COORDS_2; baseContainer.Visible = false; loadingFrame.Visible = true; local t = TweenService:Create(bar, TweenInfo.new(1.8, Enum.EasingStyle.Quart), {Size = UDim2.new(1,0,1,0)}); t:Play(); t.Completed:Connect(function() introGui:Destroy(); startMainScript() end) end)
